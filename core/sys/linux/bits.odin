@@ -1971,6 +1971,7 @@ IO_Uring_Enter_Flags_Bits :: enum {
 	SQ_WAIT,
 	EXT_ARG, // Available since Linux 5.11
 	REGISTERED_RING,
+	NO_IOWAIT = 7, // Available since Linux 6.15
 }
 
 IO_Uring_Register_Opcode :: enum uint {
@@ -2064,6 +2065,7 @@ IO_Uring_Features_Bits :: enum {
 	EXT_ARG,
 	NATIVE_WORKERS,
 	RSRC_TAGS,
+	NO_IOWAIT = 17, // Available since Linux 6.15
 }
 
 IO_Uring_CQE_Flags_Bits :: enum {
