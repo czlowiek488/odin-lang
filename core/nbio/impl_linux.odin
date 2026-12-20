@@ -145,6 +145,11 @@ _init :: proc(l: ^Event_Loop, alloc: mem.Allocator) -> (err: General_Error) {
 	}
 	defer if err != nil { uring.destroy(&l.ring) }
 
+	// Stop the kernel from accounting the time the loop sleeps waiting for events as iowait,
+	// an idle loop with a pending accept or recv would otherwise show up as iowait.
+	// Not supported before Linux 6.15, where the default is kept.
+	_ = uring.set_iowait(&l.ring, false)
+
 	if perr := queue.init(&l.unqueued, allocator = alloc); perr != nil {
 		err = .Allocation_Failed
 		return

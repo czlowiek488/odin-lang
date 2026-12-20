@@ -9,11 +9,13 @@ DEFAULT_ENTRIES        :: 32
 MAX_ENTRIES            :: 4096
 
 Ring :: struct {
-	fd:       linux.Fd,
-	sq:       Submission_Queue,
-	cq:       Completion_Queue,
-	flags:    linux.IO_Uring_Setup_Flags,
-	features: linux.IO_Uring_Features,
+	fd:          linux.Fd,
+	sq:          Submission_Queue,
+	cq:          Completion_Queue,
+	flags:       linux.IO_Uring_Setup_Flags,
+	features:    linux.IO_Uring_Features,
+	// Added to every enter call, see `set_iowait`.
+	enter_flags: linux.IO_Uring_Enter_Flags,
 }
 
 DEFAULT_PARAMS :: linux.IO_Uring_Params {
@@ -54,6 +56,22 @@ destroy :: proc(ring: ^Ring) {
 	submission_queue_destroy(&ring.sq)
 	linux.close(ring.fd)
 	ring.fd = -1
+}
+
+// Sets whether the kernel marks the task as being in iowait while it waits for completions with requests pending,
+// which it does by default.
+// Returns .EOPNOTSUPP if the kernel does not support turning it off (IORING_FEAT_NO_IOWAIT, Linux 6.15).
+// Matches the implementation of io_uring_set_iowait() in liburing.
+set_iowait :: proc(ring: ^Ring, enable_iowait: bool) -> linux.Errno {
+	if .NO_IOWAIT not_in ring.features {
+		return .EOPNOTSUPP
+	}
+	if enable_iowait {
+		ring.enter_flags -= {.NO_IOWAIT}
+	} else {
+		ring.enter_flags += {.NO_IOWAIT}
+	}
+	return nil
 }
 
 // Returns a pointer to a vacant submission queue entry, or nil if the submission queue is full.
@@ -138,7 +156,7 @@ submit :: proc(ring: ^Ring, wait_nr: u32 = 0, timeout: ^linux.Time_Spec = nil) -
 		ext.ts = timeout
 
 		n_submitted_: int
-		n_submitted_, err = linux.io_uring_enter2(ring.fd, n_submitted, wait_nr, flags, &ext)
+		n_submitted_, err = linux.io_uring_enter2(ring.fd, n_submitted, wait_nr, flags + ring.enter_flags, &ext)
 		assert(n_submitted_ >= 0)
 		n_submitted = u32(n_submitted_)
 	}
@@ -166,7 +184,7 @@ copy_cqes :: proc(ring: ^Ring, cqes: []linux.IO_Uring_CQE, wait_nr: u32) -> (n_c
 	n_copied = copy_cqes_ready(ring, cqes)
 	if n_copied > 0 { return }
 	if wait_nr > 0 || cq_ring_needs_flush(ring) {
-		_ = linux.io_uring_enter(ring.fd, 0, wait_nr, {.GETEVENTS}, nil) or_return
+		_ = linux.io_uring_enter(ring.fd, 0, wait_nr, {.GETEVENTS} + ring.enter_flags, nil) or_return
 		n_copied = copy_cqes_ready(ring, cqes)
 	}
 	return
